@@ -25,4 +25,24 @@ class ChannelProbeTests(unittest.TestCase):
             self.assertEqual(record["text"], "Тестовая публикация")
             self.assertEqual(record["message_id"], 42)
             self.assertEqual(record["media_group_id"], "album-1")
+            self.assertEqual(record["kind"], "channel_post")
+
+    def test_named_test_group_message_captured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            message = SimpleNamespace(
+                chat_id=-100456, chat=SimpleNamespace(title="Тестовый канал для бота"),
+                message_id=43, date=datetime(2026, 11, 28, tzinfo=timezone.utc),
+                text="Привет мир", caption=None, media_group_id=None,
+            )
+            with patch.object(channel_probe, "DATABASE_PATH", str(Path(directory) / "bot.db")):
+                asyncio.run(channel_probe.capture_test_group_message(SimpleNamespace(message=message), None))
+            record = json.loads((Path(directory) / "channel-post-probe.jsonl").read_text(encoding="utf-8"))
+            self.assertEqual((record["text"], record["kind"]), ("Привет мир", "group_message"))
+
+    def test_unrelated_group_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            message = SimpleNamespace(chat=SimpleNamespace(title="Другая группа"))
+            with patch.object(channel_probe, "DATABASE_PATH", str(Path(directory) / "bot.db")):
+                asyncio.run(channel_probe.capture_test_group_message(SimpleNamespace(message=message), None))
+            self.assertFalse((Path(directory) / "channel-post-probe.jsonl").exists())
 
