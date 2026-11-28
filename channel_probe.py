@@ -9,8 +9,8 @@ from config import DATABASE_PATH
 logger = logging.getLogger(__name__)
 TEST_GROUP_TITLE = "Тестовый канал для бота"
 TEST_CHANNEL_ID = -1005604616499
-NOTIFICATION_CHAT_ID = -1004389271380
-NOTIFICATION_TOPIC_ID = 883
+NOTIFICATION_CHAT_ID = -1004317816210
+NOTIFICATION_TOPIC_ID = 1
 
 
 def _capture(message, kind):
@@ -45,7 +45,7 @@ async def capture_channel_post(update, context):
     notice = (
         f"Новый пост в тестовом канале: {link}\n"
         f"{excerpt}\n\n"
-        "Нужен кросспостинг? Если да, напиши Василию в этой теме "
+        "Нужен кросспостинг? Если да, напиши Василию в теме «Мир 1С» "
         f"«Сделай кросспостинг {link}». Сам бот ничего не публикует."
     )
     await context.bot.send_message(

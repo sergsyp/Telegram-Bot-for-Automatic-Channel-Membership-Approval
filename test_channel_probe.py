@@ -53,8 +53,8 @@ class ChannelProbeTests(unittest.TestCase):
                 asyncio.run(channel_probe.capture_channel_post(SimpleNamespace(channel_post=message), context))
             send_message.assert_awaited_once()
             kwargs = send_message.await_args.kwargs
-            self.assertEqual(kwargs["chat_id"], -1004389271380)
-            self.assertEqual(kwargs["message_thread_id"], 883)
+            self.assertEqual(kwargs["chat_id"], -1004317816210)
+            self.assertEqual(kwargs["message_thread_id"], 1)
             self.assertIn("https://t.me/test_sersyp/9", kwargs["text"])
             self.assertIn("Нужен кросспостинг?", kwargs["text"])
 
