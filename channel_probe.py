@@ -8,6 +8,9 @@ from config import DATABASE_PATH
 
 logger = logging.getLogger(__name__)
 TEST_GROUP_TITLE = "Тестовый канал для бота"
+TEST_CHANNEL_ID = -1005604616499
+NOTIFICATION_CHAT_ID = -1004389271380
+NOTIFICATION_TOPIC_ID = 883
 
 
 def _capture(message, kind):
@@ -31,8 +34,24 @@ def _capture(message, kind):
 
 
 async def capture_channel_post(update, context):
-    if update.channel_post is not None:
-        _capture(update.channel_post, "channel_post")
+    message = update.channel_post
+    if message is None:
+        return
+    _capture(message, "channel_post")
+    if message.chat_id != TEST_CHANNEL_ID:
+        return
+    link = f"https://t.me/{message.chat.username}/{message.message_id}"
+    excerpt = (message.text or message.caption or "[публикация без текста]")[:180]
+    notice = (
+        f"Новый пост в тестовом канале: {link}\n"
+        f"{excerpt}\n\n"
+        "Нужен кросспостинг? Если да, напиши Василию в этой теме "
+        f"«Сделай кросспостинг {link}». Сам бот ничего не публикует."
+    )
+    await context.bot.send_message(
+        chat_id=NOTIFICATION_CHAT_ID, message_thread_id=NOTIFICATION_TOPIC_ID, text=notice
+    )
+    logger.info("Test notification sent: chat_id=%s message_id=%s", message.chat_id, message.message_id)
 
 
 async def capture_test_group_message(update, context):

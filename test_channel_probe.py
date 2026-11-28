@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import channel_probe
 
@@ -38,6 +38,25 @@ class ChannelProbeTests(unittest.TestCase):
                 asyncio.run(channel_probe.capture_test_group_message(SimpleNamespace(message=message), None))
             record = json.loads((Path(directory) / "channel-post-probe.jsonl").read_text(encoding="utf-8"))
             self.assertEqual((record["text"], record["kind"]), ("Привет мир", "group_message"))
+
+    def test_test_channel_notifies_owner_topic_without_crossposting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            message = SimpleNamespace(
+                chat_id=channel_probe.TEST_CHANNEL_ID,
+                chat=SimpleNamespace(title="Тестовый канал", username="test_sersyp"),
+                message_id=9, date=datetime(2026, 11, 28, tzinfo=timezone.utc),
+                text="Новый тест", caption=None, media_group_id=None,
+            )
+            send_message = AsyncMock()
+            context = SimpleNamespace(bot=SimpleNamespace(send_message=send_message))
+            with patch.object(channel_probe, "DATABASE_PATH", str(Path(directory) / "bot.db")):
+                asyncio.run(channel_probe.capture_channel_post(SimpleNamespace(channel_post=message), context))
+            send_message.assert_awaited_once()
+            kwargs = send_message.await_args.kwargs
+            self.assertEqual(kwargs["chat_id"], -1004389271380)
+            self.assertEqual(kwargs["message_thread_id"], 883)
+            self.assertIn("https://t.me/test_sersyp/9", kwargs["text"])
+            self.assertIn("Нужен кросспостинг?", kwargs["text"])
 
     def test_unrelated_group_ignored(self):
         with tempfile.TemporaryDirectory() as directory:
