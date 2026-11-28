@@ -13,6 +13,7 @@ from podcasts import PODCASTS, search_text, season_text
 from publication_links import PUBLICATION_LINKS
 from view_stats import schedule_collection
 from telegram_archive.service import ArchiveService, ArchiveSettings
+from channel_notice import capture_channel_post, retry_pending_notifications
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -259,11 +260,13 @@ def build_application():
     db.initialize(); db.sync_podcast_catalog(PODCASTS); db.sync_publication_links(PUBLICATION_LINKS)
     application=Application.builder().token(TOKEN).build()
     application.add_handler(MessageHandler(filters.ChatType.GROUPS,archive.incoming),group=-1)
+    application.add_handler(MessageHandler(filters.ChatType.CHANNEL,capture_channel_post),group=-1)
     application.add_handler(ChatMemberHandler(archive.membership,ChatMemberHandler.MY_CHAT_MEMBER))
     application.add_handler(CommandHandler("start",start)); application.add_handler(CommandHandler("menu",start)); application.add_handler(CommandHandler("stats",stats)); application.add_handler(CommandHandler("collection_status",collection_status))
-    application.add_handler(CallbackQueryHandler(on_callback)); application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,receive_proposal)); application.add_handler(ChatJoinRequestHandler(auto_approve)); application.add_error_handler(error_handler)
+    application.add_handler(CallbackQueryHandler(on_callback)); application.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND,receive_proposal)); application.add_handler(ChatJoinRequestHandler(auto_approve)); application.add_error_handler(error_handler)
     schedule_collection(application,db,ADMIN_CHAT_ID)
     application.job_queue.run_repeating(archive.export_job,interval=archive.settings.interval,first=15,name="telegram_archive_export")
+    application.job_queue.run_repeating(retry_pending_notifications,interval=120,first=5,name="crosspost_notice_retry")
     return application
 
 def main(): build_application().run_polling(allowed_updates=Update.ALL_TYPES)
