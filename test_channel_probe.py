@@ -55,8 +55,7 @@ class ChannelProbeTests(unittest.TestCase):
             kwargs = send_message.await_args.kwargs
             self.assertEqual(kwargs["chat_id"], -1004317816210)
             self.assertNotIn("message_thread_id", kwargs)
-            self.assertIn("https://t.me/test_sersyp/9", kwargs["text"])
-            self.assertIn("Нужен кросспостинг?", kwargs["text"])
+            self.assertEqual(kwargs["text"], "Новый пост: https://t.me/test_sersyp/9\nСделать кросспостинг?")
             with patch.object(channel_probe, "DATABASE_PATH", str(Path(directory) / "bot.db")):
                 asyncio.run(channel_probe.retry_pending_notifications(context))
             send_message.assert_awaited_once()

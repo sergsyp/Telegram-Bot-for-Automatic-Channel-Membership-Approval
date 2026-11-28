@@ -54,12 +54,7 @@ async def retry_pending_notifications(context):
         if key in sent:
             continue
         link = f'https://t.me/{TEST_CHANNEL_USERNAME}/{record["message_id"]}'
-        excerpt = (record.get("text") or "[публикация без текста]")[:180]
-        notice = (
-            f"Новый пост в тестовом канале: {link}\n{excerpt}\n\n"
-            "Нужен кросспостинг? Если да, напиши Василию в теме «Мир 1С» "
-            f"«Сделай кросспостинг {link}». Сам бот ничего не публикует."
-        )
+        notice = f"Новый пост: {link}\nСделать кросспостинг?"
         try:
             # No thread ID means the General topic of this forum group.
             await context.bot.send_message(chat_id=NOTIFICATION_CHAT_ID, text=notice)
