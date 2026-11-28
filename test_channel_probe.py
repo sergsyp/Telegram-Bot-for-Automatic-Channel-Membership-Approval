@@ -54,9 +54,28 @@ class ChannelProbeTests(unittest.TestCase):
             send_message.assert_awaited_once()
             kwargs = send_message.await_args.kwargs
             self.assertEqual(kwargs["chat_id"], -1004317816210)
-            self.assertEqual(kwargs["message_thread_id"], 1)
+            self.assertNotIn("message_thread_id", kwargs)
             self.assertIn("https://t.me/test_sersyp/9", kwargs["text"])
             self.assertIn("Нужен кросспостинг?", kwargs["text"])
+            with patch.object(channel_probe, "DATABASE_PATH", str(Path(directory) / "bot.db")):
+                asyncio.run(channel_probe.retry_pending_notifications(context))
+            send_message.assert_awaited_once()
+
+    def test_failed_send_is_retried_for_existing_post(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "channel-post-probe.jsonl"
+            record = {"chat_id": channel_probe.TEST_CHANNEL_ID, "message_id": 4,
+                      "text": "Сообщение в тестовом канале", "kind": "channel_post"}
+            path.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+            send_message = AsyncMock(side_effect=[RuntimeError("temporary"), None])
+            context = SimpleNamespace(bot=SimpleNamespace(send_message=send_message))
+            with patch.object(channel_probe, "DATABASE_PATH", str(Path(directory) / "bot.db")):
+                with self.assertLogs(channel_probe.logger, level="ERROR"):
+                    asyncio.run(channel_probe.retry_pending_notifications(context))
+                asyncio.run(channel_probe.retry_pending_notifications(context))
+            self.assertEqual(send_message.await_count, 2)
+            self.assertIn(str(channel_probe.TEST_CHANNEL_ID) + ":4",
+                          json.loads((Path(directory) / "channel-notified.json").read_text()))
 
     def test_unrelated_group_ignored(self):
         with tempfile.TemporaryDirectory() as directory:
