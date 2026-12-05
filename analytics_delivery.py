@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 SOURCES = {"youtube", "vk_video", "rutube", "dzen"}
 # CMS-created releases retain their Telegram post key instead of the imported BotHost ID.
-CONTENT_ID_BY_POST_ID = {379: "telegram:post:379"}
+CONTENT_ID_BY_POST_ID = {379: "telegram:post:379", 398: "telegram:post:398"}
 
 
 def _connect(database_path):
