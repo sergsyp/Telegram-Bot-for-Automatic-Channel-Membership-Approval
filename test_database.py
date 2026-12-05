@@ -44,8 +44,8 @@ class DatabaseTest(unittest.TestCase):
         self.db.sync_podcast_catalog(PODCASTS)
         with self.db.connect() as connection:
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM platforms").fetchone()[0], 7)
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM podcast_episodes").fetchone()[0], 59)
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM episode_publications").fetchone()[0], 59)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM podcast_episodes").fetchone()[0], 60)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM episode_publications").fetchone()[0], 60)
             self.assertEqual(connection.execute(
                 "SELECT type FROM platforms WHERE code='yandex_music'").fetchone()[0], "audio")
             self.assertEqual(connection.execute(
@@ -127,6 +127,21 @@ class DatabaseTest(unittest.TestCase):
         self.assertEqual(len(rows), 5)
         self.assertEqual(dict(rows), {**PUBLICATION_LINKS[379], "telegram": "https://t.me/sergsyp/379"})
         self.assertEqual({row["platform_code"] for row in self.db.active_publications() if row["url"] in dict(rows).values()}, set(dict(rows)))
+
+    def test_episode_398_registration_and_idempotence(self):
+        for _ in range(2):
+            self.db.sync_podcast_catalog(PODCASTS)
+            self.db.sync_publication_links(PUBLICATION_LINKS)
+        with self.db.connect() as connection:
+            episodes = connection.execute("SELECT id,season_number,episode_number,title FROM podcast_episodes WHERE telegram_post_id=398").fetchall()
+            rows = connection.execute("SELECT p.code,ep.url FROM episode_publications ep JOIN podcast_episodes pe ON pe.id=ep.episode_id JOIN platforms p ON p.id=ep.platform_id WHERE pe.telegram_post_id=398 ORDER BY p.code").fetchall()
+        self.assertEqual(len(episodes), 1)
+        self.assertEqual(episodes[0][1:3], (12, 4))
+        self.assertNotIn("(1/2)", episodes[0][3])
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(dict(rows), {**PUBLICATION_LINKS[398], "telegram": "https://t.me/sergsyp/398"})
+        selected = [row for row in self.db.active_publications() if row["url"] in dict(rows).values()]
+        self.assertEqual(len(selected), 5)
 
     def test_failed_run_does_not_replace_latest_value(self):
         self.db.sync_podcast_catalog({1: [("Выпуск", "Описание", 999)]})
