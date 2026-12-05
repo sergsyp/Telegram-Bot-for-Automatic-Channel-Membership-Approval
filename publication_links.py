@@ -6,6 +6,12 @@ Telegram-ссылки создаются автоматически из podcast
 """
 
 PUBLICATION_LINKS = {
+    398: {
+        "dzen": "https://dzen.ru/video/watch/6b1131949914a41ce3c701e0",
+        "rutube": "https://rutube.ru/video/7bc9bc95982f6b80a282973cc3971d8d/",
+        "vk_video": "https://vkvideo.ru/video-227129566_456239090",
+        "youtube": "https://youtu.be/eiG1nFj5uQE",
+    },
     379: {
         "dzen": "https://dzen.ru/video/watch/6af93ca3864be85b2f96987f",
         "rutube": "https://rutube.ru/video/2966800f484bfde72ae9cbfdba0ec98e/",
