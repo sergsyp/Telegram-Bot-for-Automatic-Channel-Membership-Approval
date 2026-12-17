@@ -4,12 +4,13 @@ import re
 import time
 from datetime import time as clock_time
 from html import unescape
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
 
 from analytics_delivery import deliver_history
-from config import ANALYTICS_API_URL, ANALYTICS_INGEST_TOKEN, DATABASE_PATH, VK_SERVICE_TOKEN
+from config import ANALYTICS_API_URL, ANALYTICS_INGEST_TOKEN, DATABASE_PATH, VK_SERVICE_TOKEN, YOUTUBE_API_KEY
 
 logger = logging.getLogger(__name__)
 MAX_RESPONSE_BYTES = 1_500_000
@@ -17,6 +18,14 @@ MAX_RESPONSE_BYTES = 1_500_000
 
 class ViewCountError(RuntimeError):
     pass
+
+
+class PermanentViewCountError(ViewCountError):
+    """Deterministic error; do not retry."""
+
+
+class YouTubeConfigurationError(PermanentViewCountError):
+    """Shared auth/quota failure for this run."""
 
 
 def _number(value):
@@ -36,10 +45,6 @@ def _number(value):
 PATTERNS = {
     "telegram": (
         r'tgme_widget_message_views[^>]*>([\d\s.,KkКкMmМм]+)<',
-    ),
-    "youtube": (
-        r'"viewCount"\s*:\s*"(\d+)"',
-        r'"view_count"\s*:\s*(\d+)',
     ),
     "vk_video": (
         r'"views"\s*:\s*(\d+)',
@@ -110,39 +115,78 @@ def parse_vk_video_id(url):
 
 
 def parse_youtube_video_id(url):
-    match = re.search(
-        r"(?:youtu\.be/|youtube\.com/(?:watch\?[^#]*v=|shorts/|embed/))([\w-]{11})",
-        url,
-    )
-    if not match:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or parsed.port not in (None, 80, 443):
+        raise ViewCountError("Некорректная ссылка YouTube")
+    if host in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+        if parsed.path == "/watch":
+            ids = parse_qs(parsed.query).get("v", [])
+            video_id = ids[0] if len(ids) == 1 else ""
+        elif parsed.path.startswith(("/shorts/", "/embed/")):
+            video_id = parsed.path.split("/")[2]
+        else:
+            video_id = ""
+    elif host == "youtu.be":
+        video_id = parsed.path.lstrip("/")
+    else:
+        video_id = ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
         raise ViewCountError("Не удалось определить video_id из ссылки YouTube")
-    return match.group(1)
+    return video_id
 
 
 async def collect_youtube(client, publication):
+    if not YOUTUBE_API_KEY:
+        raise YouTubeConfigurationError("YouTube: YOUTUBE_API_KEY не настроен")
     started = time.monotonic()
-    response = await client.post(
-        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-        json={
-            "context": {
-                "client": {
-                    "clientName": "ANDROID",
-                    "clientVersion": "20.10.38",
-                    "androidSdkVersion": 30,
-                    "hl": "ru",
-                    "gl": "RU",
-                }
-            },
-            "videoId": parse_youtube_video_id(publication["url"]),
-        },
-    )
-    response.raise_for_status()
-    payload = response.json()
-    details = payload.get("videoDetails") or {}
-    if "viewCount" not in details:
-        reason = payload.get("playabilityStatus", {}).get("reason", "счётчик не возвращён")
-        raise ViewCountError(f"YouTube: {reason}")
-    return int(details["viewCount"]), int((time.monotonic() - started) * 1000)
+    video_id = parse_youtube_video_id(publication["url"])
+    try:
+        response = await client.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={"part": "statistics", "id": video_id, "key": YOUTUBE_API_KEY},
+        )
+    except httpx.RequestError:
+        # httpx errors can include the request URL and its API key.
+        raise ViewCountError("YouTube Data API: ошибка соединения") from None
+    if response.status_code != 200:
+        reason = None
+        try:
+            error = response.json().get("error", {})
+            if isinstance(error, dict):
+                reasons = error.get("errors", [])
+                if isinstance(reasons, list) and reasons and isinstance(reasons[0], dict):
+                    reason = reasons[0].get("reason")
+        except (ValueError, AttributeError, TypeError):
+            pass
+        global_reasons = {"quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded",
+                          "keyInvalid", "accessNotConfigured", "ipRefererBlocked",
+                          "forbidden", "accountDisabled"}
+        if not isinstance(reason, str):
+            reason = None
+        if (response.status_code in (401, 403) and (reason in global_reasons or not reason)) or (
+            response.status_code == 400 and reason in global_reasons
+        ):
+            raise YouTubeConfigurationError(
+                f"YouTube Data API: HTTP {response.status_code}, доступ или квота недоступны"
+            )
+        if response.status_code in (400, 401, 403, 404):
+            raise PermanentViewCountError(f"YouTube Data API: HTTP {response.status_code}")
+        raise ViewCountError(f"YouTube Data API: HTTP {response.status_code}")
+    try:
+        payload = response.json()
+    except ValueError:
+        raise ViewCountError("YouTube Data API: некорректный JSON") from None
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        raise ViewCountError("YouTube Data API: отсутствует список роликов")
+    items = [item for item in payload["items"] if isinstance(item, dict) and item.get("id") == video_id]
+    if len(items) != 1:
+        raise PermanentViewCountError("YouTube Data API: ролик не найден или ответ неоднозначен")
+    stats = items[0].get("statistics")
+    count = stats.get("viewCount") if isinstance(stats, dict) else None
+    if not isinstance(count, str) or not count.isascii() or not count.isdecimal():
+        raise ViewCountError("YouTube Data API: поле viewCount отсутствует или некорректно")
+    return int(count), int((time.monotonic() - started) * 1000)
 
 
 async def collect_vk(client, publication):
@@ -188,26 +232,37 @@ async def run_daily_collection(database, bot, admin_chat_id):
     publications = database.active_publications()
     run_id = database.start_stats_run(len(publications))
     successes, errors, warnings = 0, [], []
+    youtube_blocked_error = None
     limits = httpx.Limits(max_connections=4, max_keepalive_connections=2)
     timeout = httpx.Timeout(12.0, connect=6.0)
     headers = {"User-Agent": "Mir1CStatsBot/1.0 (+https://t.me/sergsyp)"}
     async with httpx.AsyncClient(follow_redirects=True, limits=limits, timeout=timeout, headers=headers) as client:
         for publication in publications:
             last_error = None
+            attempts = 0
             for attempt in range(1, 4):
+                if publication["platform_code"] == "youtube" and youtube_blocked_error:
+                    last_error = youtube_blocked_error
+                    break
+                attempts = attempt
                 try:
                     count, elapsed = await collect_publication(client, publication)
                     database.save_publication_stat(run_id, publication["id"], count, elapsed)
                     if publication["previous_view_count"] is not None and count < publication["previous_view_count"]:
                         warnings.append(f"{publication['platform_name']}: {publication['title']} — счётчик уменьшился")
                     successes += 1
+                    last_error = None
                     break
                 except Exception as exc:
                     last_error = exc
+                    if isinstance(exc, YouTubeConfigurationError):
+                        youtube_blocked_error = exc
+                    if isinstance(exc, PermanentViewCountError):
+                        break
                     if attempt < 3:
                         await asyncio.sleep(attempt * 2)
-            else:
-                database.save_stats_error(run_id, publication["id"], 3, type(last_error).__name__, str(last_error))
+            if last_error is not None:
+                database.save_stats_error(run_id, publication["id"], attempts, type(last_error).__name__, str(last_error))
                 errors.append((publication, last_error))
     status = database.finish_stats_run(run_id, successes, len(errors))
     delivery_error = None
@@ -237,7 +292,7 @@ async def run_daily_collection(database, bot, admin_chat_id):
         lines = [f"⚠️ Сбор статистики {started_msk}: {status}", f"Успешно: {successes}; ошибок: {len(errors)}"]
         for publication, error in errors[:10]:
             last = publication["last_success_at"] or "ещё не было"
-            lines.append(f"• {publication['platform_name']} — {publication['title']}\n{publication['url']}\n3 попытки; {type(error).__name__}: {error}; последний успех: {last}")
+            lines.append(f"• {publication['platform_name']} — {publication['title']}\n{publication['url']}\n{type(error).__name__}: {error}; последний успех: {last}")
         if len(errors) > 10:
             lines.append(f"• Ещё ошибок: {len(errors) - 10}")
         if warnings:
