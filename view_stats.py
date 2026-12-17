@@ -144,10 +144,11 @@ async def collect_youtube(client, publication):
     try:
         response = await client.get(
             "https://www.googleapis.com/youtube/v3/videos",
-            params={"part": "statistics", "id": video_id, "key": YOUTUBE_API_KEY},
+            params={"part": "statistics", "id": video_id},
+            headers={"X-Goog-Api-Key": YOUTUBE_API_KEY},
         )
     except httpx.RequestError:
-        # httpx errors can include the request URL and its API key.
+        # Do not expose request headers or transport internals in error messages.
         raise ViewCountError("YouTube Data API: ошибка соединения") from None
     if response.status_code != 200:
         reason = None
