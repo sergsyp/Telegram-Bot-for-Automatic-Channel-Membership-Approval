@@ -75,10 +75,11 @@ class YouTubeApiTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_exact_matching_video_and_multi_video_collection(self):
         ids = ["EAZvhLhImec", "AbCdEfGhI12"]
-        async def fake_get(url, params):
+        async def fake_get(url, params, headers):
             self.assertEqual(url, "https://www.googleapis.com/youtube/v3/videos")
             self.assertEqual(params["part"], "statistics")
-            self.assertEqual(params["key"], "mock-key")
+            self.assertNotIn("key", params)
+            self.assertEqual(headers["X-Goog-Api-Key"], "mock-key")
             return httpx.Response(200, json={"items": [
                 {"id": "wrongVideo1", "statistics": {"viewCount": "999"}},
                 {"id": params["id"], "statistics": {"viewCount": str(100 + ids.index(params["id"]))}},
